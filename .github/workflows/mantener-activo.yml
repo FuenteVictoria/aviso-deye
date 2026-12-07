@@ -1,0 +1,24 @@
+name: Mantener activo
+
+# GitHub desactiva las tareas programadas de un repositorio público
+# si pasan 60 días sin cambios. Esto hace un cambio pequeño cada mes.
+on:
+  schedule:
+    - cron: "0 6 1 * *"          # día 1 de cada mes
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mantener:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          date -u +"%Y-%m-%d %H:%M UTC" > ultima_actividad.txt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add ultima_actividad.txt
+          git commit -m "Mantener activo" || true
+          git push
