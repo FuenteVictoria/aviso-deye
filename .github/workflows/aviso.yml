@@ -1,0 +1,48 @@
+name: Aviso consumo Deye
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"        # cada 5 minutos (GitHub puede retrasarlo)
+  workflow_dispatch:
+    inputs:
+      prueba:
+        description: "Mandar una notificación de prueba al móvil"
+        type: boolean
+        default: true
+
+concurrency:
+  group: aviso-deye
+  cancel-in-progress: false
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recuperar estado anterior
+        uses: actions/cache/restore@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
+          restore-keys: estado-
+
+      - name: Revisar consumo
+        run: python3 aviso.py
+        env:
+          PRUEBA: ${{ github.event_name == 'workflow_dispatch' && inputs.prueba }}
+          UMBRAL_W: "5000"
+          DEYE_APP_ID: ${{ secrets.DEYE_APP_ID }}
+          DEYE_APP_SECRET: ${{ secrets.DEYE_APP_SECRET }}
+          DEYE_EMAIL: ${{ secrets.DEYE_EMAIL }}
+          DEYE_PASSWORD_SHA256: ${{ secrets.DEYE_PASSWORD_SHA256 }}
+          DEYE_STATION_ID: ${{ secrets.DEYE_STATION_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+
+      - name: Guardar estado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
