@@ -84,12 +84,28 @@ def leer_consumo():
         extra += f" | Solar: {round(float(d['generationPower']))} W"
     if d.get("batterySOC") is not None:
         extra += f" | Batería: {d['batterySOC']} %"
-    return round(float(d["consumptionPower"])), extra
+    return round(float(d["consumptionPower"])), extra, token
+
+
+def leer_red(token):
+    """Devuelve True si llega la red al inversor, False si no, None si el dato es viejo (>20 min)."""
+    r = deye("/v1.0/station/device", {"page": 1, "size": 50, "stationIds": [int(secreto("DEYE_STATION_ID"))]}, token)
+    sn = next((x.get("deviceSn") for x in r.get("deviceListItems") or [] if x.get("deviceType") == "INVERTER"), None)
+    if not sn:
+        raise RuntimeError("No encuentro el inversor en la planta.")
+    l = deye("/v1.0/device/latest", {"deviceList": [sn]}, token)
+    dev = (l.get("deviceDataList") or [{}])[0]
+    val = {x.get("key"): x.get("value") for x in dev.get("dataList") or []}
+    if val.get("GridVoltageL1L2") is None or val.get("GridFrequency") is None:
+        raise RuntimeError("El inversor no da el voltaje o la frecuencia de red.")
+    if time.time() - float(dev.get("collectionTime") or 0) > 20 * 60:
+        return None
+    return float(val["GridVoltageL1L2"]) >= 150 and float(val["GridFrequency"]) >= 40
 
 
 def main():
     if os.environ.get("PRUEBA") == "true":
-        consumo, extra = leer_consumo()      # comprueba también la conexión con Deye
+        consumo, extra, _ = leer_consumo()   # comprueba también la conexión con Deye
         print("Lectura correcta.")
         aviso("Prueba de aviso Deye (GitHub)",
               f"GitHub lee bien tu planta: consumo {consumo} W a las {hora_local()}.{extra} Límite: {UMBRAL} W.",
@@ -99,10 +115,11 @@ def main():
     simulado = os.environ.get("SIMULAR")
     e = cargar_estado()
     try:
+        token = None
         if simulado:
             consumo, extra = int(simulado), ""
         else:
-            consumo, extra = leer_consumo()
+            consumo, extra, token = leer_consumo()
     except Exception as ex:
         e["erroresSeguidos"] = e.get("erroresSeguidos", 0) + 1
         print(f"ERROR leyendo Deye ({e['erroresSeguidos']} seguidos): {ex}")
@@ -132,6 +149,24 @@ def main():
         aviso(f"Consumo normal: {consumo} W", f"El consumo ha bajado a {consumo} W a las {hora_local()}.", 3, ("white_check_mark",))
         e["avisado"] = False
         e["ultimoAviso"] = 0
+
+    # Aviso de red eléctrica: cuando se va (casa solo con placas y baterías) y cuando vuelve
+    try:
+        simred = os.environ.get("SIMULAR_RED")
+        hay_red = (simred == "1") if simred in ("0", "1") else (leer_red(token) if token else None)
+        if hay_red is not None:
+            antes = e.get("redPresente")
+            if not hay_red and antes is not False:
+                aviso("Sin red eléctrica",
+                      f"No llega la red al inversor (comprobado a las {hora_local()}). La casa va solo con placas y "
+                      f"baterías: no enciendas muchos aparatos a la vez (máx. 8000 W). Consumo: {consumo} W.{extra}",
+                      5, ("rotating_light", "electric_plug"))
+            elif hay_red and antes is False:
+                aviso("Ha vuelto la red eléctrica", f"La red vuelve a llegar al inversor a las {hora_local()}.{extra}",
+                      3, ("white_check_mark", "electric_plug"))
+            e["redPresente"] = hay_red
+    except Exception as ex:
+        print(f"ERROR leyendo el estado de la red: {ex}")
 
     guardar_estado(e)
 
